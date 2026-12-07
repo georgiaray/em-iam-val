@@ -330,8 +330,8 @@ def _adapt_bounds(df: pd.DataFrame):
         return None, None
     df = df.copy()
     df["violation"]   = df["Status"] == "FAIL"
-    df["below_lower"] = df["Violation_Type"].str.contains("lower", case=False, na=False)
-    df["above_upper"] = df["Violation_Type"].str.contains("upper", case=False, na=False)
+    df["below_lower"] = df["Violation_Type"].astype(str).str.contains("lower", case=False, na=False)
+    df["above_upper"] = df["Violation_Type"].astype(str).str.contains("upper", case=False, na=False)
     IDX = ["Model", "Scenario", "Region", "Variable"]
     sc = (
         df.groupby(IDX)

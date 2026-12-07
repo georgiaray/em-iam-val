@@ -65,22 +65,25 @@ _DEFAULT_PATHS: dict[str, tuple[str, str]] = {
     "rcgan": ("gen_data_rcgan.npy", "gen_labels_rcgan.npy"),
 }
 
+# Order of the VAE output columns. Must match the `Variables` list in the authors' VAE-Secondary.ipynb (cell 3),
+# which the saved decoder weights and gen_data_vae.npy follow - NOT the order of generate_vae_pretrained.py.
+# (Verified: Electricity sum-check error ~2% with this order vs ~722% with the previous order.)
 FEATURE_NAMES: list[str] = [
     "Carbon Sequestration|CCS",
     "Final Energy|Liquids",
+    "Primary Energy|Coal",
     "Primary Energy|Gas",
     "Primary Energy|Oil",
-    "Primary Energy|Coal",
     "Secondary Energy|Electricity|Nuclear",
-    "Secondary Energy|Electricity|Hydro",
-    "Secondary Energy|Electricity",
     "Secondary Energy|Electricity|Oil",
-    "Secondary Energy|Electricity|Coal",
-    "Secondary Energy|Electricity|Gas",
-    "Secondary Energy|Electricity|Wind",
     "Secondary Energy|Electricity|Solar",
-    "Secondary Energy|Electricity|Biomass",
+    "Secondary Energy|Electricity|Wind",
+    "Secondary Energy|Electricity|Hydro",
     "Secondary Energy|Electricity|Geothermal",
+    "Secondary Energy|Electricity|Gas",
+    "Secondary Energy|Electricity|Coal",
+    "Secondary Energy|Electricity|Biomass",
+    "Secondary Energy|Electricity",
     "Emissions|Kyoto Gases",
 ]
 
