@@ -4,4 +4,4 @@ __pycache__/
 *.pyc
 .DS_Store
 .claude/worktrees/
-adapted-data/_old_li_labels/li_vae_01_predictions.csv
+tmp/
