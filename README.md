@@ -1,40 +1,111 @@
-# em-iam-val: A Validation Framework for IAM Emulation Studies
+# em-iam-val: a validation suite for ML emulators of integrated assessment models
 
-A modular, study-agnostic validation framework for assessing the physical plausibility and internal consistency of emulated Integrated Assessment Model (IAM) scenarios.
+A study-agnostic validation suite for machine learning emulators of integrated
+assessment models (IAMs). It is the applied companion to a validation framework
+that organises candidate validation methods along two axes, and it implements a
+small, deliberately chosen set of headline checks drawn from that framework.
 
-This framework establishes validation standards for the emerging field of IAM emulation — the use of machine learning to reproduce or generate IAM scenario outputs. It is designed to work with any emulation approach.
+The suite works with any emulator whose outputs can be expressed in
+[IAMC timeseries format](https://docs.ece.iiasa.ac.at/iamc.html).
 
-Two published emulation studies are included as worked examples demonstrating the framework's application:
+---
 
-- **[ML-IAM v1.0](https://egusphere.copernicus.org/preprints/2026/egusphere-2025-5305/)** (Shin et al., 2026) — XGBoost-based reconstruction emulator; a supervised regression approach that predicts specific IAM output scenarios given input conditions
-- **[Deep-IAM](https://www.nature.com/articles/s41558-025-02352-8)** (Li et al., 2025) — generative deep learning emulator (VAE / cGAN / RCGAN) that produces a distribution of plausible IAM scenarios conditioned on policy labels
+## The framework
+
+Validation methods are organised by the **target** of validation (what kind of
+thing is being tested) and the **level** of validation (which aspect of the
+output is being interrogated).
+
+|  | Statistical fidelity | Domain plausibility |
+|---|---|---|
+| **Output** — individually assessed variables | **I** | **II** |
+| **Justification** — relational structure and internal coherence | **III** | **IV** |
+
+The level distinguishes answers that are *right* (output) from answers that are
+right *for the right reasons* (justification).
+
+A complete validation runs at least one check from every quadrant. Statistical
+accuracy alone is insufficient: an emulator can reach a high R² and still
+produce outputs that could not have come from any real IAM run.
+
+---
+
+## The checks
+
+Each quadrant carries two checks. Quadrants I and III carry one check that
+applies to any emulator and one that requires a 1:1 correspondence between
+predicted and reference scenarios. Quadrants II and IV are emulator-agnostic
+throughout: a domain-plausibility test does not depend on how a scenario was
+produced.
+
+| Quadrant | Check | Applies to | Status |
+|---|---|---|---|
+| I | Propensity score (pMSE) | any emulator | planned |
+| I | Per-scenario error metrics — nRMSE, nMAE, R², bias | reconstruction | **implemented** |
+| II | Physical bounds | any emulator | **implemented** |
+| II | Ensemble envelope check | any emulator | planned |
+| III | HSIC indices | any emulator | planned |
+| III | Johnson indices | reconstruction | planned |
+| IV | Variable hierarchy sum check | any emulator | **implemented** |
+| IV | Derived MAC curve monotonicity | any emulator | planned |
+
+### Implemented
+
+**`common.physical_bounds_check`** — Quadrant II. Checks predictions against
+hard physical lower bounds that must hold by definition regardless of scenario,
+such as energy generation being non-negative. Requires no ground truth.
+
+**`common.sum_check`** — Quadrant IV. Auto-discovers parent–child variable
+relationships from the `|` separator convention and verifies that each predicted
+parent equals the sum of its direct children at every timestep:
+
+```
+error = |parent − Σ children| / |parent|
+```
+
+A scenario passes if its mean relative error falls below the threshold
+(default 1.2%). Emulators are often expected to fail this check — the failure
+rate is the signal.
+
+Key options: `--threshold`, `--abs_floor`, `--pass_mode` (mean|all)
+
+**`reconstruction.error_metrics`** — Quadrant I. Normalised RMSE, normalised
+MAE, R² and normalised bias between predictions and held-out IAM scenarios, all
+normalised by the mean absolute ground truth value per variable–region pair so
+they are dimensionless and comparable across variables. Broken down by
+variable–region, by variable, and by variable–year, with an nRMSE portrait
+matrix.
+
+R² is computed *within* each (Variable, Region) pair. Pooled R² across all
+variables, regions and timepoints simultaneously inflates the score by capturing
+trivial between-variable and between-region variance.
 
 ---
 
 ## Design
 
-The framework has a strict two-layer architecture.
+The suite has a strict two-layer architecture.
 
-**Adapters** convert dataset-specific artifacts into IAMC-format CSV files. They know about model checkpoints, numpy arrays, and unit conventions. They produce data and nothing else.
+**Adapters** convert study-specific artifacts into IAMC-format CSVs. They know
+about model checkpoints, numpy arrays and unit conventions. They produce data
+and nothing else.
 
-**Checks** consume IAMC-format CSVs. They have no knowledge of where the data came from. Each check exposes a `run(predictions, ground_truth, ...)` function that takes DataFrames and a standalone CLI that reads files directly.
+**Checks** consume IAMC-format CSVs and have no knowledge of where the data came
+from. Each exposes `run(predictions, ground_truth, ...)` taking DataFrames, plus
+a standalone CLI that reads files directly. Checks never import adapters, never
+load model objects, and never reach into a training repository. **The IAMC
+convention is the suite's only data interface.**
 
-Any emulation study can be validated by writing one adapter — or by passing a standard IAMC file directly with no adapter at all.
-
-### Data format
-
-Input files follow the [IAMC timeseries format](https://docs.ece.iiasa.ac.at/iamc.html) — the standard in the IAM community:
-
-```
-Model, Scenario, Region, Variable, Unit, 2010, 2020, 2030, ..., 2100
-```
-
-`load_csv()` accepts IAMC wide format directly — no pre-conversion needed. Internally, the framework converts to long format for processing, but this is invisible to the user.
+Any emulation study can be validated by writing one adapter, or by passing a
+standard IAMC file directly with no adapter at all.
 
 ### Canonical units
 
+`load_csv()` accepts IAMC wide format directly. Units are read per row and
+converted once, before any check runs.
+
 | Dimension | Canonical unit |
-|-----------|---------------|
+|---|---|
 | Energy | EJ |
 | CO₂ | MtCO₂ |
 | CH₄ | MtCH₄ |
@@ -43,53 +114,27 @@ Model, Scenario, Region, Variable, Unit, 2010, 2020, 2030, ..., 2100
 
 ---
 
-## Check types
-
-Checks are organised into three submodules reflecting the nature of the emulation method being validated:
-
-```python
-from em_iam_val.checks.common import bounds_check, sum_check
-from em_iam_val.checks.generation import distribution_similarity
-from em_iam_val.checks.reconstruction import error_metrics
-```
-
-**`checks/common`** — checks applicable to any set of IAM scenarios, regardless of how they were produced. These are physical plausibility and internal consistency checks. All runs execute these.
-
-**`checks/generation`** — checks specific to generative models that produce a *distribution* of scenarios rather than predictions of specific ones. These assess whether the generated distribution resembles real IAM scenario distributions — coverage, diversity, distributional similarity. Pass `--method_type generation` to include these.
-
-**`checks/reconstruction`** — checks specific to models that predict specific output scenarios given inputs, where a 1:1 correspondence with ground truth exists. These assess per-scenario accuracy — RMSE, MAE, R², bias. Pass `--method_type reconstruction` to include these.
-
----
-
 ## Repository structure
 
 ```
 em-iam-val/
-├── adapters/
-│   ├── shin_adapter.py         # Example: Shin et al. reconstruction emulator → IAMC CSV
-│   └── li_adapter.py           # Example: Li et al. generative emulator → IAMC CSV
+├── validate.py                 # Unified runner; check registry by quadrant
 ├── checks/
 │   ├── utils.py                # IAMC loading, unit normalisation, shared helpers
-│   ├── common/                 # Checks applicable to all emulation methods
-│   │   ├── bounds_check.py
-│   │   ├── check_plausibility.py
-│   │   ├── hard_historical_constraints.py
-│   │   ├── inter_variable_correlation.py
-│   │   ├── regional_consistency.py
-│   │   ├── soft_future_constraints.py
-│   │   ├── sum_check.py
-│   │   └── sci_checks.py
-│   ├── generation/             # Checks for generative emulation methods
-│   │   └── __init__.py
-│   └── reconstruction/         # Checks for reconstruction/surrogate methods
-│       └── __init__.py
+│   ├── common/                 # Checks applicable to any emulator
+│   ├── reconstruction/         # Checks needing 1:1 predicted/reference pairing
+│   └── generation/             # Reserved; currently empty by design
+├── adapters/
+│   ├── shin_adapter.py         # Shin et al. 2026, reconstruction emulator
+│   ├── li_adapter.py           # Li et al. 2025, generative emulator
+│   └── gcamnet_adapter.py      # GCAMnet, not assessed in the paper
+├── notebooks/                  # Exploratory work; pMSE prototype
 ├── adapted-data/               # IAMC CSVs written by adapters (gitignored)
-├── results/                    # Check outputs per run_id (gitignored)
-├── reports/                    # Generated validation reports
-├── validate.py                 # Unified runner
-├── pyproject.toml
-└── README.md
+└── results/                    # Check outputs per run_id (gitignored)
 ```
+
+`checks/generation/` is empty deliberately. Every test applicable to generative
+emulators turned out to be emulator-agnostic, so it lives in `common/`.
 
 ---
 
@@ -101,229 +146,74 @@ poetry install
 poetry shell
 ```
 
----
-
 ## Usage
 
-### Step 1 — Prepare your data
-
-If your model outputs a standard IAMC-format file, pass it directly to `validate.py` — no adapter needed.
-
-If your model outputs something else, write an adapter that converts it to IAMC format (see [Adding a new adapter](#adding-a-new-adapter) below).
-
-### Step 2 — Validate
-
 ```bash
-# Reconstruction method (e.g. surrogate/emulator predicting specific scenarios)
+# Reconstruction emulator
 python validate.py \
-    --predictions my_predictions.csv \
-    --ground_truth my_ground_truth.csv \
-    --run_id my_run \
+    --predictions adapted-data/shin_01_predictions.csv \
+    --ground_truth adapted-data/shin_01_ground_truth.csv \
+    --run_id shin_01 \
     --method_type reconstruction
 
-# Generation method (e.g. generative model producing a scenario distribution)
+# Generative emulator
 python validate.py \
-    --predictions my_generated_scenarios.csv \
-    --ground_truth my_reference_scenarios.csv \
-    --run_id my_run \
+    --predictions adapted-data/li_vae_01_predictions.csv \
+    --ground_truth adapted-data/li_vae_01_ground_truth.csv \
+    --run_id li_vae_01 \
     --method_type generation
 
-# Common checks only (no method type specified)
-python validate.py \
-    --predictions my_scenarios.csv \
-    --run_id my_run
+# Emulator-agnostic checks only
+python validate.py --predictions my_scenarios.csv --run_id my_run
 ```
 
 Results are written to `results/<run_id>/<check_name>/`.
 
-### Options
-
 | Flag | Default | Description |
-|------|---------|-------------|
-| `--method_type` | (none) | `generation` or `reconstruction` — adds type-specific checks on top of common |
-| `--only` | (all) | Run only these checks (space-separated names) |
-| `--skip` | (none) | Skip these checks |
+|---|---|---|
+| `--method_type` | none | `reconstruction` or `generation`; adds type-specific checks |
+| `--only` | all | Run only these checks |
+| `--skip` | none | Skip these checks |
 | `--percentile` | 1.0 | Tail percentile for empirical bounds |
-| `--threshold` | 0.012 | Relative error tolerance for sum/regional checks |
-| `--world_region` | World | Region label for global aggregate |
-| `--report` | off | Generate a summary report after validation |
+| `--threshold` | 0.012 | Relative error tolerance for the sum check |
+| `--world_region` | World | Region label for the global aggregate |
 
-### Running a single check
-
-Each check can also be run directly:
+Each check also runs standalone:
 
 ```bash
-python checks/common/bounds_check.py \
-    --predictions my_predictions.csv \
-    --ground_truth my_ground_truth.csv \
-    --run_id my_run
-
-python checks/common/hard_historical_constraints.py \
-    --predictions my_scenarios.csv \
-    --run_id my_run
+python checks/common/sum_check.py \
+    --predictions adapted-data/shin_01_predictions.csv \
+    --run_id shin_01
 ```
 
 ---
 
-## Checks
+## Adding a check
 
-### Common checks
+1. Create the file in `checks/common/`, `checks/reconstruction/` or
+   `checks/generation/`, depending on which emulators it applies to. The
+   signature must be:
 
-These run for all method types.
-
-#### `common.check_plausibility` — Growth Rate Plausibility
-
-Computes period-on-period growth rates for every trajectory and checks they fall within empirically-derived bounds from the ground truth data (default 1st/99th percentile of observed growth rates per variable). Flags any timestep where the predicted growth rate falls outside those bounds.
-
-If ground truth is not provided, bounds are derived from the predictions themselves.
-
-**Key options:** `--percentile` (default 1.0)
-
----
-
-#### `common.sum_check` — Hierarchy Sum Check
-
-Auto-discovers parent-child variable relationships using the `|` separator convention and verifies that each predicted parent equals the sum of its direct children:
-
-```
-error = |parent − Σ children| / |parent|
-```
-
-A scenario passes if the mean relative error is below the threshold (default 1.2%). Emulators are often expected to fail this check — the failure rate is the signal.
-
-**Key options:** `--threshold` (default 0.012), `--abs_floor` (default 1.0), `--pass_mode` (mean|all)
-
----
-
-#### `common.regional_consistency` — Regional Consistency Check
-
-Checks that World values equal the sum of subregion values across complete R5, R6, and R10 groupings. Partial groupings are skipped. Not applicable to World-only datasets.
-
-**Key options:** `--threshold` (default 0.012), `--grouping` (R5|R6|R10, default all)
-
----
-
-#### `common.bounds_check` — Physical Bounds Check
-
-Two types of bounds:
-
-- **Hard physical bounds** — energy generation variables cannot be negative.
-- **Empirical bounds** — per-variable percentile range derived from ground truth (default 1st/99th percentile). Disable with `--no_empirical`.
-
-**Key options:** `--percentile` (default 1.0), `--no_empirical`
-
----
-
-#### `common.hard_historical_constraints` — Hard Historical Constraints
-
-Checks World-level predictions at the 2020 reference year against the historical anchor values from the AR6 scenario vetting process (Nicholls et al. 2022, Table 11). Each scenario is classified as PASS (within inner IP-range), WARN (within outer tolerance but outside IP-range), or FAIL. Sub-checks are automatically skipped if required variables are absent.
-
-| Sub-check | Variable(s) | Reference | Outer | IP-range |
-|-----------|-------------|-----------|-------|---------|
-| `co2_eip_2020` | `Emissions\|CO2` | 37,646 MtCO₂/yr | ±20% | ±10% |
-| `ch4_2020` | `Emissions\|CH4` | 379 MtCH₄/yr | ±20% | ±20% |
-| `co2_change_2010_2020` | `Emissions\|CO2` | 0–50% change | — | — |
-| `ccs_2020` | `Carbon Sequestration\|CCS` | 0–250 MtCO₂/yr | — | 0–100 MtCO₂/yr |
-| `primary_energy_2020` | `Primary Energy` | 578 EJ | ±20% | ±10% |
-| `nuclear_energy_2020` | `Primary Energy\|Nuclear` | 9.77 EJ | ±30% | ±20% |
-| `solar_wind_2020` | `Primary Energy\|Solar` + `\|Wind` | 8.51 EJ | ±50% | ±25% |
-
-The nuclear and solar/wind checks use `Primary Energy` variables because the AR6 vetting was designed to detect primary energy accounting errors (direct vs thermal equivalent convention).
-
-**Key options:** `--world_region` (default "World")
-
----
-
-#### `common.soft_future_constraints` — Soft Future Constraints
-
-Checks World-level predictions at specific future years against domain-knowledge plausibility bounds from the AR6 vetting (Table 11).
-
-| Sub-check | Variable | Year | Criterion |
-|-----------|---------|------|-----------|
-| `co2_not_negative_2030` | `Emissions\|CO2` | 2030 | > 0 |
-| `ccs_2030` | `Carbon Sequestration\|CCS` | 2030 | < 2,000 MtCO₂/yr |
-| `nuclear_electricity_2030` | `Secondary Energy\|Electricity\|Nuclear` | 2030 | < 20 EJ/yr |
-| `ch4_2040` | `Emissions\|CH4` | 2040 | 100–1,000 MtCH₄/yr |
-
-**Key options:** `--world_region` (default "World")
-
----
-
-#### `common.sci_checks` — SCI Vetting Checks
-
-Scenario vetting criteria from Verpoort et al. (2025), the IAMC's published successor to the AR6 vetting criteria. Checks CO₂ EIP against CEDS-2025 data at four anchor years (2010–2025), and CCS feasibility at 2030, 2035, and 2040.
-
-Status: PASS = within medium-concern bounds, WARN = within strong-concern bounds, FAIL = outside strong-concern (exclusion-level) bounds.
-
----
-
-#### `common.inter_variable_correlation` — Inter-variable Correlation
-
-Computes Pearson r² correlation matrices between all predicted variables at years 2030, 2050, and 2100, and compares against the ground truth correlation structure. A well-calibrated emulator should preserve the inter-variable relationships present in the parent simulation. Produces heatmap figures and a summary table of mean |Δr²| per year.
-
-**Key options:** `--years` (default 2030 2050 2100)
-
----
-
-### Generation checks
-
-Run when `--method_type generation` is passed. These assess whether a generative model produces a distribution of scenarios that resembles real IAM scenario distributions — coverage, diversity, and distributional similarity. Since generation models have no 1:1 correspondence with ground truth, these checks operate at the distributional level.
-
-*Coming soon.*
-
----
-
-### Reconstruction checks
-
-Run when `--method_type reconstruction` is passed. These assess per-scenario accuracy where a 1:1 correspondence between predicted and ground truth scenarios exists.
-
-#### `reconstruction.error_metrics` — Reconstruction Error Metrics
-
-Computes normalised RMSE (nRMSE), normalised MAE (nMAE), R², and normalised bias (nBias) between emulator predictions and held-out IAM ground truth scenarios. All metrics are normalised by the mean absolute ground truth value per variable-region pair, making them dimensionless and comparable across variables with different units and scales.
-
-Outputs are broken down three ways:
-
-- **By variable and region** (`results.csv`) — per (Variable, Region) metrics, used for the portrait plot
-- **By variable** (`summary.csv`) — per-variable headline metrics aggregated across regions (nRMSE and nMAE weighted by N; R² reported as median to handle near-zero-variance regions robustly)
-- **By variable and year** (`by_variable_year.csv`) — per (Variable, Year) metrics for diagnosing autoregressive error accumulation over the projection horizon
-- **Portrait matrix** (`portrait_matrix.csv`) — nRMSE pivoted as Variable × Region, suitable for direct use as a portrait plot
-
-The report section includes an overall aggregate table (mean nRMSE, mean nMAE, median R², mean nBias), a Variable × Region nRMSE heatmap (portrait plot), and a temporal drift line chart.
-
-**Note on R²:** Pooled R² (as reported by Shin et al., 0.97) is computed across all variables, regions, and time points simultaneously, inflating the score by capturing trivial between-variable and between-region variance. This framework instead computes R² within each (Variable, Region) pair, providing a more conservative and meaningful measure of emulation quality.
-
----
-
-## Adding a new check
-
-### Common check
-
-1. Create `checks/common/<your_check>.py`. The `run()` signature must be:
    ```python
    def run(predictions: pd.DataFrame, ground_truth: pd.DataFrame = None,
            out_dir: str = "results", run_id: str = "run", **kwargs) -> dict:
    ```
-   Return dict keys: `check_name`, `passed`, `results`, `summary`, `unit_warnings`, `skipped`.
 
-2. Add a `main()` with argparse that calls `normalize_to_canonical(load_csv(...))` before calling `run()`.
+   Returning keys `check_name`, `passed`, `results`, `summary`,
+   `unit_warnings`, `skipped`.
 
-3. Register it in `validate.py`:
-   ```python
-   COMMON_CHECKS = [
-       ...
-       ("common.your_check", "Human-readable description"),
-   ]
-   ```
+2. Add a `main()` with argparse that calls
+   `normalize_to_canonical(load_csv(...))` before `run()`.
 
-### Generation or reconstruction check
+3. Register it in the corresponding list in `validate.py`, **under the quadrant
+   it tests**. State the quadrant in the module docstring and say why.
 
-Same as above, but place the file in `checks/generation/` or `checks/reconstruction/` and register in `GENERATION_CHECKS` or `RECONSTRUCTION_CHECKS` in `validate.py`.
+## Adding an adapter
 
----
-
-## Adding a new adapter
-
-Write an adapter in `adapters/<your_model>_adapter.py`. Its job: load whatever format your model uses, build a long-format DataFrame with columns `Model, Scenario, Region, Year, Variable, Value, Units`, then call `long_to_iamc()` from `checks/utils.py` before writing to CSV. `normalize_to_canonical()` handles unit conversion at load time.
+Write `adapters/<study>_adapter.py` that loads whatever format the study uses,
+builds a long-format DataFrame with columns `Model, Scenario, Region, Year,
+Variable, Value, Units`, then calls `long_to_iamc()` from `checks/utils.py`
+before writing to CSV. Unit conversion happens at load time.
 
 ---
 
@@ -331,4 +221,6 @@ Write an adapter in `adapters/<your_model>_adapter.py`. Its job: load whatever f
 
 MIT. See [LICENSE](LICENSE).
 
-The AR6 scenario data used by the constraint checks has its own separate license and must be obtained and used in compliance with the [IIASA AR6 license](https://data.ene.iiasa.ac.at/ar6/#/license).
+AR6 scenario data used by the checks carries its own licence and must be
+obtained and used in compliance with the
+[IIASA AR6 license](https://data.ene.iiasa.ac.at/ar6/#/license).

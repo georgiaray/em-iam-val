@@ -2,7 +2,7 @@
 Unified validation runner.
 
 Loads canonical adapted-data CSVs, normalises units, runs all checks,
-saves results, optionally generates a report.
+saves results.
 
 Usage:
     python validate.py \\
@@ -11,13 +11,10 @@ Usage:
         --run_id shin_01
 
     # Run only specific checks:
-    python validate.py ... --only physical_bounds_check derived_bounds_check hard_historical_constraints
+    python validate.py ... --only physical_bounds_check sum_check
 
     # Skip specific checks:
-    python validate.py ... --skip regional_consistency
-
-    # Generate report:
-    python validate.py ... --report
+    python validate.py ... --skip sum_check
 """
 
 import sys
@@ -35,26 +32,41 @@ sys.path.insert(0, str(REPO_ROOT / "checks"))
 from utils import load_csv, normalize_to_canonical
 
 
+# Checks are registered under the framework quadrant they test. A complete
+# validation runs at least one check from every quadrant.
+#
+#   Quadrant I   -- output        x statistical fidelity
+#   Quadrant II  -- output        x domain plausibility
+#   Quadrant III -- justification x statistical fidelity
+#   Quadrant IV  -- justification x domain plausibility
+#
+# Checks applicable to both reconstruction and generative emulators live in
+# COMMON_CHECKS. Quadrants II and IV are emulator-agnostic by construction:
+# a domain-plausibility test does not depend on how a scenario was produced.
+# Entries commented out below are agreed but not yet implemented.
+
 COMMON_CHECKS = [
-    ("common.check_plausibility",          "Growth rate plausibility"),
-    ("common.sum_check",                    "Hierarchy sum check"),
-    ("common.regional_consistency",         "Regional consistency"),
-    ("common.physical_bounds_check",         "Physical bounds"),
-    ("common.derived_bounds_check",         "Derived bounds (IAM envelope)"),
-    ("common.hard_historical_constraints",  "Hard historical constraints (WGIII/AR6)"),
-    ("common.soft_future_constraints",      "Soft future constraints (WGIII/AR6)"),
-    ("common.sci_checks",         "SCI vetting checks"),
-    ("common.inter_variable_correlation",   "Inter-variable correlation"),
-    ("common.variance_fidelity",            "Variance fidelity"),
-    ("common.ks_test",                      "KS distributional test (Bonferroni-corrected)"),
+    # -- Quadrant II ------------------------------------------------------
+    ("common.physical_bounds_check",   "Physical bounds"),
+    # ("common.ensemble_envelope",     "Ensemble envelope check"),
+    # -- Quadrant III -----------------------------------------------------
+    # ("common.hsic_indices",          "HSIC indices (non-linear input-output dependence)"),
+    # -- Quadrant IV ------------------------------------------------------
+    ("common.sum_check",               "Variable hierarchy sum check"),
+    # ("common.mac_monotonicity",      "Derived MAC curve monotonicity"),
+    # -- Quadrant I -------------------------------------------------------
+    # ("common.propensity_score",      "Propensity score (pMSE), source distinguishability"),
 ]
 
-GENERATION_CHECKS: list = [
-    # e.g. ("generation.distribution_similarity", "Distribution similarity")
-]
+# No generation-only checks: every test applicable to generative emulators
+# is emulator-agnostic and therefore lives in COMMON_CHECKS.
+GENERATION_CHECKS: list = []
 
 RECONSTRUCTION_CHECKS: list = [
-    ("reconstruction.error_metrics", "Per-scenario error metrics (nRMSE, MAE, R², bias)"),
+    # -- Quadrant I -------------------------------------------------------
+    ("reconstruction.error_metrics", "Per-scenario error metrics (nRMSE, nMAE, R2, bias)"),
+    # -- Quadrant III -----------------------------------------------------
+    # ("reconstruction.johnson_indices", "Johnson indices (correlated-input variance decomposition)"),
 ]
 
 
@@ -66,7 +78,6 @@ def run_validation(
     method_type: str = None,
     only_checks: list = None,
     skip_checks: list = None,
-    report: bool = False,
     **check_kwargs
 ) -> dict:
     """
@@ -81,7 +92,6 @@ def run_validation(
                      on top of the common checks. If None, only common checks run.
         only_checks: List of check names to run (default: all)
         skip_checks: List of check names to skip
-        report: Generate summary report
         **check_kwargs: Additional arguments passed to individual checks
 
     Returns:
@@ -238,7 +248,6 @@ def main():
                         help="Run only these checks (space-separated check names)")
     parser.add_argument("--skip", nargs="*", metavar="CHECK",
                         help="Skip these checks (space-separated check names)")
-    parser.add_argument("--report", action="store_true", help="Generate summary report")
     parser.add_argument("--percentile", type=float, default=1.0,
                         help="Percentile for empirical bounds (default: 1.0)")
     parser.add_argument("--threshold", type=float, default=0.012,
@@ -291,16 +300,8 @@ def main():
         method_type=args.method_type,
         only_checks=args.only,
         skip_checks=args.skip,
-        report=args.report,
         **check_kwargs
     )
-
-    if args.report:
-        import importlib, sys as _sys
-        _sys.path.insert(0, str(REPO_ROOT))
-        rpt = importlib.import_module("make_val_report")
-        _sys.argv = ["make_val_report", "--run_id", args.run_id, "--out_dir", args.out_dir]
-        rpt.main()
 
     sys.exit(0 if result["passed"] else 1)
 
