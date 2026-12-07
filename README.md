@@ -40,7 +40,7 @@ produced.
 
 | Quadrant | Check | Applies to | Status |
 |---|---|---|---|
-| I | Propensity score (pMSE) | any emulator | planned |
+| I | Propensity score (pMSE) | any emulator | **implemented** |
 | I | Per-scenario error metrics — nRMSE, nMAE, R², bias | reconstruction | **implemented** |
 | II | Physical bounds | any emulator | **implemented** |
 | II | Ensemble envelope check | any emulator | planned |
@@ -54,6 +54,33 @@ produced.
 **`common.physical_bounds_check`** — Quadrant II. Checks predictions against
 hard physical lower bounds that must hold by definition regardless of scenario,
 such as energy generation being non-negative. Requires no ground truth.
+
+**`common.propensity_score`** — Quadrant I. Trains a classifier to separate emulator
+output from its reference set. If the emulator is faithful, the classifier cannot beat
+chance. Reports AUC and pMSE = mean((p̂ − c)²), both out-of-fold.
+
+**Lower is better** — AUC 0.5 means indistinguishable, 1.0 trivially separable. This is
+the only check whose criterion runs this way round.
+
+Three things it does that are easy to get wrong by hand:
+
+- **Snapping.** A simulator with corner solutions returns exact zeros; a smooth emulator
+  never does, and a classifier wins on that alone. Values below a threshold share of
+  their *parent* variable are zeroed in **both** classes, and the check sweeps a range of
+  thresholds. Snap both classes or neither — treating one side leaves the other side's
+  small non-zeros as a new tell. The gap between the raw and headline score says whether
+  detectability is concentrated in near-zero representation or spread through the output.
+- **Column pruning before row dropping.** In real IAMC files no (variable, year) column is
+  complete, so dropping incomplete scenarios first removes every scenario. Sparse columns
+  go first, which recovers the dense core — usually the decadal years.
+- **Grouped CV.** Where predictions and reference share scenario keys the emulator is a
+  reconstruction type, so each pair is kept in one fold. Otherwise a prediction trains
+  against its own reference row and the score is inflated. Unpaired output is balanced by
+  subsampling instead.
+
+Key options: `--snap_thresholds` (default `0 0.0001 0.001 0.01`), `--snap_headline`
+(default 0.001), `--pass_auc` (default 0.60), `--min_col_coverage` (default 0.9),
+`--region` (default World), `--years`, `--n_repeats`, `--min_scenarios`
 
 **`common.sum_check`** — Quadrant IV. Auto-discovers parent–child variable
 relationships from the `|` separator convention and verifies that each predicted
@@ -145,6 +172,9 @@ cd em-iam-val
 poetry install
 poetry shell
 ```
+
+`propensity_score` needs scikit-learn, which is in `pyproject.toml`. If it is missing
+the check skips with a message rather than failing the run.
 
 ## Usage
 

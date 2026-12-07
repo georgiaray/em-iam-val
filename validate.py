@@ -55,7 +55,7 @@ COMMON_CHECKS = [
     ("common.sum_check",               "Variable hierarchy sum check"),
     # ("common.mac_monotonicity",      "Derived MAC curve monotonicity"),
     # -- Quadrant I -------------------------------------------------------
-    # ("common.propensity_score",      "Propensity score (pMSE), source distinguishability"),
+    ("common.propensity_score",        "Propensity score (pMSE), source distinguishability"),
 ]
 
 # No generation-only checks: every test applicable to generative emulators
